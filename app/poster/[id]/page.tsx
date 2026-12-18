@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import type { Metadata } from 'next';
+import { connection } from 'next/server';
 import { getDispatchRecord, memoryStore } from '@/lib/dispatch-store';
 import { isUrgentRedirect } from '@/lib/poster';
 import PosterClient from './poster-client';
@@ -10,7 +11,8 @@ type PageProps = {
 };
 
 export function generateStaticParams() {
-  return memoryStore.map((record) => ({ id: record.id }));
+  // Seed ids only; runtime local-* posters resolve dynamically via getDispatchRecord.
+  return memoryStore.filter((r) => r.id.startsWith('demo-')).map((record) => ({ id: record.id }));
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -39,6 +41,8 @@ function PosterFallback() {
 }
 
 async function PosterBody({ params }: Pick<PageProps, 'params'>) {
+  // Fresh dispatches land in the shared memory store; skip static cache for local-* ids.
+  await connection();
   const { id } = await params;
   const { record } = await getDispatchRecord(id);
 
