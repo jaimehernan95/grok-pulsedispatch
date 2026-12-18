@@ -1,0 +1,760 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  Copy,
+  Cpu,
+  Link2,
+  Mail,
+  MapPin,
+  Plus,
+  Share2,
+  ShieldCheck,
+  Sparkles,
+  Truck,
+  X,
+} from 'lucide-react';
+
+type Section = 'overview' | 'districts' | 'schedule' | 'ops';
+
+interface AgentTrace {
+  regionName: string;
+  erPressure: string;
+  clinicGapScore: number;
+  priorityScore: number;
+  scheduledSlot: string;
+  triageStatus: 'MOBILE_CLINIC_DISPATCH' | 'URGENT_ER_REDIRECT' | 'TELEHEALTH_PLUS_MOBILE';
+  coordinatorNotes: string;
+  orchestratorPlan: string;
+  reviserVerdict: string;
+  usedLiveLLM: boolean;
+}
+
+interface DispatchRecord {
+  id: string;
+  created_at: string;
+  postal_code: string;
+  region_name: string;
+  demographic: string;
+  time_window: string;
+  need_description: string;
+  priority_score: number;
+  scheduled_slot: string;
+  triage_status: string;
+}
+
+const PRESETS = [
+  {
+    label: 'Northern ON - Seniors Weekend',
+    postalCode: 'P3A 1C4',
+    demographic: 'Seniors & Rural Families',
+    timeWindow: 'Weekend (Sat-Sun)',
+    needDescription: 'Blood pressure check, prescription renewal, mild cough',
+  },
+  {
+    label: 'Toronto - Student After-Hours',
+    postalCode: 'M5V 2T6',
+    demographic: 'Students & Young Adults',
+    timeWindow: 'After-Hours (6 PM - 11 PM)',
+    needDescription: 'High fever, sore throat, earache (no walk-in clinics open)',
+  },
+  {
+    label: 'USA - Rural TX Weekend',
+    postalCode: '78040',
+    demographic: 'Seniors & Rural Families',
+    timeWindow: 'Weekend (Sat-Sun)',
+    needDescription: 'Diabetes checkup, blood pressure refill, minor wound care',
+  },
+  {
+    label: 'Safety Test - Red-Flag ER Redirect',
+    postalCode: 'B3H 4R2',
+    demographic: 'General Community',
+    timeWindow: 'After-Hours (6 PM - 11 PM)',
+    needDescription: 'Sudden chest pain and shortness of breath',
+  },
+];
+
+const SECTIONS: { id: Section; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'districts', label: 'Districts' },
+  { id: 'schedule', label: 'Schedule' },
+  { id: 'ops', label: 'Ops Log' },
+];
+
+function statusTone(status: string) {
+  if (status === 'URGENT_ER_REDIRECT') {
+    return 'bg-red-50 text-[var(--status-er)] ring-1 ring-red-200';
+  }
+  if (status === 'TELEHEALTH_PLUS_MOBILE') {
+    return 'bg-amber-50 text-[var(--status-pending)] ring-1 ring-amber-200';
+  }
+  return 'bg-emerald-50 text-[var(--status-ok)] ring-1 ring-emerald-200';
+}
+
+function statusLabel(status: string) {
+  if (status === 'URGENT_ER_REDIRECT') return 'Safety redirect';
+  if (status === 'TELEHEALTH_PLUS_MOBILE') return 'Pending triage';
+  return 'Scheduled';
+}
+
+export default function Home() {
+  const [postalCode, setPostalCode] = useState('M5V 2T6');
+  const [demographic, setDemographic] = useState('Students & Young Adults');
+  const [timeWindow, setTimeWindow] = useState('After-Hours (6 PM – 11 PM)');
+  const [needDescription, setNeedDescription] = useState(
+    'Fever, sore throat, and minor ankle sprain after campus hours'
+  );
+  const [loading, setLoading] = useState(false);
+  const [trace, setTrace] = useState<AgentTrace | null>(null);
+  const [records, setRecords] = useState<DispatchRecord[]>([]);
+  const [dbSource, setDbSource] = useState<'supabase' | 'memory'>('memory');
+  const [section, setSection] = useState<Section>('overview');
+  const [shareOpen, setShareOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [origin, setOrigin] = useState('');
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+
+  async function fetchRecords() {
+    try {
+      const res = await fetch('/api/dispatch');
+      const data = await res.json();
+      if (data.records) setRecords(data.records);
+      if (data.source) setDbSource(data.source);
+    } catch {
+      // ignore
+    }
+  }
+
+  useEffect(() => {
+    fetchRecords();
+  }, []);
+
+  const kpis = useMemo(() => {
+    const scheduled = records.filter(
+      (r) =>
+        r.triage_status === 'MOBILE_CLINIC_DISPATCH' ||
+        r.triage_status === 'TELEHEALTH_PLUS_MOBILE'
+    ).length;
+    const safetyRedirects = records.filter(
+      (r) => r.triage_status === 'URGENT_ER_REDIRECT'
+    ).length;
+    const pending = records.filter(
+      (r) => r.triage_status === 'TELEHEALTH_PLUS_MOBILE'
+    ).length;
+    return { scheduled, safetyRedirects, pending };
+  }, [records]);
+
+  const districts = useMemo(() => {
+    const map = new Map<
+      string,
+      { region: string; postalCodes: Set<string>; count: number; statuses: string[] }
+    >();
+    for (const rec of records) {
+      const key = rec.region_name;
+      const existing = map.get(key) || {
+        region: key,
+        postalCodes: new Set<string>(),
+        count: 0,
+        statuses: [] as string[],
+      };
+      existing.postalCodes.add(rec.postal_code);
+      existing.count += 1;
+      existing.statuses.push(rec.triage_status);
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [records]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setSection('overview');
+    try {
+      const res = await fetch('/api/dispatch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postalCode,
+          demographic,
+          timeWindow,
+          needDescription,
+        }),
+      });
+      const data = await res.json();
+      if (data.trace) setTrace(data.trace);
+      await fetchRecords();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function focusIntake() {
+    setSection('overview');
+    requestAnimationFrame(() => {
+      document.getElementById('intake-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  async function copyLink() {
+    if (!origin) return;
+    try {
+      await navigator.clipboard?.writeText(origin);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore
+    }
+  }
+
+  const shareText = encodeURIComponent(
+    'PulseDispatch — mobile clinic dispatch for underserved, after-hours, and affordable care'
+  );
+  const shareUrl = encodeURIComponent(origin || '');
+  const qrSrc = origin
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(origin)}`
+    : '';
+
+  return (
+    <div className="min-h-screen bg-[var(--canvas)] text-[var(--text)]">
+      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
+          <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--primary)] text-white">
+              <Truck className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-[family-name:var(--font-fraunces)] text-base font-semibold tracking-tight text-[var(--text)]">
+                PulseDispatch
+              </p>
+              <p className="hidden truncate text-[11px] text-[var(--muted)] sm:block">
+                Underserved · after-hours · affordable care
+              </p>
+            </div>
+          </div>
+
+          <nav className="mx-auto hidden items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-1 md:flex">
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSection(s.id)}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+                  section === s.id
+                    ? 'bg-white text-[var(--primary)] shadow-sm ring-1 ring-[var(--border)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm font-medium text-[var(--text)] hover:bg-[var(--canvas)]"
+            >
+              <Share2 className="h-4 w-4 text-[var(--primary)]" />
+              <span className="hidden sm:inline">Share</span>
+            </button>
+            <button
+              type="button"
+              onClick={focusIntake}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--primary-hover)]"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">Add Request</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="border-t border-[var(--border)] px-4 py-2 md:hidden">
+          <div className="flex gap-1 overflow-x-auto">
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSection(s.id)}
+                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${
+                  section === s.id
+                    ? 'bg-[var(--primary)] text-white'
+                    : 'bg-[var(--canvas)] text-[var(--muted)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mb-6">
+          <h1 className="font-[family-name:var(--font-fraunces)] text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
+            Mobile clinic dispatch for communities that wait too long
+          </h1>
+          <p className="mt-1 max-w-2xl text-sm text-[var(--muted)] sm:text-base">
+            PulseDispatch routes underserved, after-hours, and affordable-care needs to mobile
+            clinic stops — and safely redirects true emergencies to 911 / ER.
+          </p>
+        </div>
+
+        {/* KPI row from real dispatch counts */}
+        <section className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+              Scheduled stops
+            </p>
+            <p className="mt-1 text-2xl font-semibold text-[var(--status-ok)]">{kpis.scheduled}</p>
+          </div>
+          <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+              Safety redirects
+            </p>
+            <p className="mt-1 text-2xl font-semibold text-[var(--status-er)]">
+              {kpis.safetyRedirects}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+              Pending triage
+            </p>
+            <p className="mt-1 text-2xl font-semibold text-[var(--status-pending)]">{kpis.pending}</p>
+          </div>
+          <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+              Data store
+            </p>
+            <p className="mt-2 inline-flex rounded-md bg-[var(--canvas)] px-2.5 py-1 text-sm font-semibold text-[var(--primary)] ring-1 ring-[var(--border)]">
+              {dbSource === 'supabase' ? 'Supabase' : 'Demo store'}
+            </p>
+          </div>
+        </section>
+
+        {section === 'overview' && (
+          <div className="grid gap-6 lg:grid-cols-12">
+            <section
+              id="intake-form"
+              className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm lg:col-span-5"
+            >
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-semibold">
+                  <MapPin className="h-4 w-4 text-[var(--primary)]" />
+                  Request mobile clinic stop
+                </h2>
+              </div>
+
+              <div className="mb-5">
+                <p className="mb-2 text-xs font-medium text-[var(--muted)]">Quick scenarios</p>
+                <div className="flex flex-wrap gap-2">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        setPostalCode(p.postalCode);
+                        setDemographic(p.demographic);
+                        setTimeWindow(p.timeWindow);
+                        setNeedDescription(p.needDescription);
+                      }}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-2.5 py-1 text-xs text-[var(--text)] transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                    Postal / ZIP code
+                  </label>
+                  <input
+                    type="text"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                    placeholder="e.g. M5V 2T6"
+                    required
+                    className="w-full rounded-lg border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm uppercase text-[var(--text)] placeholder:text-slate-400 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                      Demographic group
+                    </label>
+                    <select
+                      value={demographic}
+                      onChange={(e) => setDemographic(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+                    >
+                      <option>Students &amp; Young Adults</option>
+                      <option>Seniors &amp; Rural Families</option>
+                      <option>Newcomers &amp; Low-Income</option>
+                      <option>General Community</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                      Time window
+                    </label>
+                    <select
+                      value={timeWindow}
+                      onChange={(e) => setTimeWindow(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none"
+                    >
+                      <option>After-Hours (6 PM – 11 PM)</option>
+                      <option>Weekend (Sat–Sun)</option>
+                      <option>Weekday Daytime</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--muted)]">
+                    Health need / minor emergency
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={needDescription}
+                    onChange={(e) => setNeedDescription(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {loading ? 'Scheduling mobile clinic…' : 'Schedule mobile clinic'}
+                </button>
+              </form>
+            </section>
+
+            <section className="space-y-4 lg:col-span-7">
+              {!trace ? (
+                <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border)] bg-white p-8 text-center">
+                  <Cpu className="mb-3 h-10 w-10 text-slate-300" />
+                  <h3 className="text-base font-semibold text-[var(--text)]">
+                    3-agent dispatch pipeline ready
+                  </h3>
+                  <p className="mt-1 max-w-md text-sm text-[var(--muted)]">
+                    Enter a postal code and need on the left to watch the{' '}
+                    <strong className="text-[var(--text)]">Coordinator</strong>,{' '}
+                    <strong className="text-[var(--text)]">Orchestrator</strong>, and{' '}
+                    <strong className="text-[var(--text)]">Reviser</strong> schedule a mobile clinic
+                    stop.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div
+                    className={`rounded-xl border p-5 ${
+                      trace.triageStatus === 'URGENT_ER_REDIRECT'
+                        ? 'border-red-200 bg-red-50'
+                        : 'border-emerald-200 bg-emerald-50'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        {trace.triageStatus === 'URGENT_ER_REDIRECT' ? (
+                          <AlertTriangle className="h-5 w-5 text-[var(--status-er)]" />
+                        ) : (
+                          <CheckCircle2 className="h-5 w-5 text-[var(--status-ok)]" />
+                        )}
+                        <div>
+                          <p className="text-xs font-medium uppercase tracking-wider text-[var(--muted)]">
+                            {trace.regionName} • {trace.erPressure}
+                          </p>
+                          <h3 className="text-base font-bold text-[var(--text)]">
+                            {trace.scheduledSlot}
+                          </h3>
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-white px-3.5 py-2 text-right ring-1 ring-[var(--border)]">
+                        <p className="text-[11px] text-[var(--muted)]">Priority score</p>
+                        <p className="text-lg font-bold text-[var(--primary)]">
+                          {trace.priorityScore}/100
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+                    <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-700">
+                      <Activity className="h-4 w-4" />
+                      1. Coordinator agent (postal code &amp; gap analysis)
+                    </div>
+                    <p className="text-sm leading-relaxed text-[var(--text)]">
+                      {trace.coordinatorNotes}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+                    <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--status-pending)]">
+                      <CalendarClock className="h-4 w-4" />
+                      2. Orchestrator agent (mobile unit &amp; schedule)
+                    </div>
+                    <p className="text-sm leading-relaxed text-[var(--text)]">
+                      {trace.orchestratorPlan}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border)] bg-white p-4">
+                    <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--status-ok)]">
+                      <ShieldCheck className="h-4 w-4" />
+                      3. Reviser agent (clinical safety &amp; equity audit)
+                    </div>
+                    <p className="text-sm leading-relaxed text-[var(--text)]">
+                      {trace.reviserVerdict}
+                    </p>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {section === 'districts' && (
+          <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+            <h2 className="mb-1 text-base font-semibold">Service districts</h2>
+            <p className="mb-5 text-sm text-[var(--muted)]">
+              Regions covered by current dispatch records ({districts.length} districts).
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {districts.map((d) => (
+                <div
+                  key={d.region}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--canvas)] p-4"
+                >
+                  <p className="font-semibold text-[var(--text)]">{d.region}</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    {d.count} request{d.count === 1 ? '' : 's'} ·{' '}
+                    {Array.from(d.postalCodes).slice(0, 3).join(', ')}
+                    {d.postalCodes.size > 3 ? '…' : ''}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {[...new Set(d.statuses)].map((status) => (
+                      <span
+                        key={status}
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${statusTone(status)}`}
+                      >
+                        {statusLabel(status)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {section === 'schedule' && (
+          <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+            <h2 className="mb-1 text-base font-semibold">Scheduled mobile clinic stops</h2>
+            <p className="mb-5 text-sm text-[var(--muted)]">
+              Slots from live dispatch records — no invented calendar dates.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-xs uppercase tracking-wide text-[var(--muted)]">
+                    <th className="pb-2 pr-3 font-medium">Postal</th>
+                    <th className="pb-2 pr-3 font-medium">Region</th>
+                    <th className="pb-2 pr-3 font-medium">Scheduled slot</th>
+                    <th className="pb-2 pr-3 font-medium">Status</th>
+                    <th className="pb-2 font-medium">Priority</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {records.map((rec) => (
+                    <tr key={rec.id} className="border-b border-[var(--border)] last:border-0">
+                      <td className="py-3 pr-3 font-semibold">{rec.postal_code}</td>
+                      <td className="py-3 pr-3 text-[var(--muted)]">{rec.region_name}</td>
+                      <td className="py-3 pr-3">{rec.scheduled_slot}</td>
+                      <td className="py-3 pr-3">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${statusTone(rec.triage_status)}`}
+                        >
+                          {statusLabel(rec.triage_status)}
+                        </span>
+                      </td>
+                      <td className="py-3 font-medium">{rec.priority_score}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {section === 'ops' && (
+          <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center gap-2">
+              <ClipboardList className="h-4 w-4 text-[var(--primary)]" />
+              <h2 className="text-base font-semibold">Ops log</h2>
+            </div>
+            <p className="mb-5 text-sm text-[var(--muted)]">
+              Dispatch activity trail. Community outreach packets will land here in a later prompt —
+              approval workflow is intentionally out of scope for this build.
+            </p>
+            <ul className="space-y-3">
+              {records.map((rec) => (
+                <li
+                  key={rec.id}
+                  className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-[var(--text)]">
+                      {rec.postal_code} · {rec.region_name}
+                    </p>
+                    <p className="line-clamp-1 text-xs text-[var(--muted)]">
+                      {rec.need_description}
+                    </p>
+                  </div>
+                  <span
+                    className={`mt-1 w-fit rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:mt-0 ${statusTone(rec.triage_status)}`}
+                  >
+                    {statusLabel(rec.triage_status)} · {rec.priority_score}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {section === 'overview' && (
+          <section className="mt-8 rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+            <h2 className="mb-4 text-base font-semibold">Recent dispatch board</h2>
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {records.slice(0, 6).map((rec) => (
+                <div
+                  key={rec.id}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--canvas)] p-4"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="rounded-md bg-white px-2.5 py-1 text-xs font-bold ring-1 ring-[var(--border)]">
+                      {rec.postal_code}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${statusTone(rec.triage_status)}`}
+                    >
+                      {statusLabel(rec.triage_status)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium text-[var(--text)]">{rec.region_name}</p>
+                  <p className="mt-1 text-xs text-[var(--primary)]">{rec.scheduled_slot}</p>
+                  <p className="mt-2 line-clamp-2 text-xs text-[var(--muted)]">
+                    {rec.need_description}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {shareOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="share-title"
+          onClick={() => setShareOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-start justify-between">
+              <div>
+                <h2 id="share-title" className="text-lg font-semibold text-[var(--text)]">
+                  Share PulseDispatch
+                </h2>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  QR encodes this deployment&apos;s origin — not a hardcoded host.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareOpen(false)}
+                className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--canvas)]"
+                aria-label="Close share modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-4">
+              {qrSrc ? (
+                <img
+                  src={qrSrc}
+                  alt="QR code linking to this PulseDispatch origin"
+                  width={240}
+                  height={240}
+                  className="rounded-lg border border-[var(--border)] bg-white p-2"
+                />
+              ) : (
+                <div className="flex h-[240px] w-[240px] items-center justify-center rounded-lg border border-dashed border-[var(--border)] text-sm text-[var(--muted)]">
+                  Loading QR…
+                </div>
+              )}
+              <p className="break-all text-center text-xs text-[var(--muted)]">{origin}</p>
+            </div>
+
+            <div className="mt-5 grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={copyLink}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                {copied ? <CheckCircle2 className="h-4 w-4 text-[var(--status-ok)]" /> : <Copy className="h-4 w-4" />}
+                {copied ? 'Copied' : 'Copy link'}
+              </button>
+              <a
+                href={`https://twitter.com/intent/tweet?text=${shareText}&url=${shareUrl}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                <Link2 className="h-4 w-4" />
+                Share on X
+              </a>
+              <a
+                href={`https://www.linkedin.com/sharing/share-offsite/?url=${shareUrl}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                <Share2 className="h-4 w-4" />
+                LinkedIn
+              </a>
+              <a
+                href={`mailto:?subject=${encodeURIComponent('PulseDispatch')}&body=${shareText}%20${shareUrl}`}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                <Mail className="h-4 w-4" />
+                Email
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
