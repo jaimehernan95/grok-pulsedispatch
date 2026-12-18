@@ -36,3 +36,36 @@ body {
   color: var(--text);
   font-family: var(--font-source-sans), "Source Sans 3", ui-sans-serif, sans-serif;
 }
+
+/* US Letter print layout for community posters / flyers */
+@page {
+  size: letter;
+  margin: 0.4in;
+}
+
+@media print {
+  .poster-chrome {
+    display: none !important;
+  }
+
+  body {
+    background: white !important;
+  }
+
+  .poster-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    width: 7.7in;
+    min-height: 10.2in;
+    margin: 0 !important;
+    padding: 0.35in !important;
+    page-break-after: avoid;
+    break-inside: avoid;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
