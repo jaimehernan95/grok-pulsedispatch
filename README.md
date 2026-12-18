@@ -65,7 +65,7 @@ Prefer the live site: [https://grok-pulsedispatch.onrender.com](https://grok-pul
 4. Quick scenario **Safety Test - Red-Flag ER Redirect** (chest pain) → triage is `URGENT_ER_REDIRECT` → poster is a **911 / ER safety notice**, never a clinic invite.
 5. **Ops Log** → **Prepare community packets** → **Approve for distribution** on a clinic packet; ER packet stays **Blocked — safety flag**.
 
-Pitch script (spoken, timed beats): [`docs/PITCH_3MIN.md`](./docs/PITCH_3MIN.md).
+Pitch scripts: [`docs/PITCH_3MIN.md`](./docs/PITCH_3MIN.md) (3 min) · [`docs/PITCH_5MIN.md`](./docs/PITCH_5MIN.md) (5 min / three agents).
 
 **Judge FAQ — demand signals:** scoring uses FSA-level *estimated* ER wait + clinic-gap from `lib/postal-geo.ts` / agents (and Supabase `clinic_requests` when connected)—not live EHR census or confirmed attendance. KPIs are scheduled stops and safety redirects; “ER visits diverted” stays estimate-only, never a count of people attended.
 

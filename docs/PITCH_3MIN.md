@@ -1,6 +1,6 @@
 # PulseDispatch — 3-minute pitch
 
-Spoken script for demo day. Present tense. Aim ≤450 words. Beat times are cues, not hard stops.
+Spoken script for demo day. Present tense. Aim ≤450 words. Beat times are cues, not hard stops. Longer three-agent track: [`PITCH_5MIN.md`](./PITCH_5MIN.md).
 
 ---
 
