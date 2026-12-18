@@ -32,6 +32,24 @@ npm run build
 npm start
 ```
 
+## Postal / geo accuracy
+
+Region labels, suggested demographics, map pins, and approximate distance use a **static FSA table** in `lib/postal-geo.ts` (Toronto/GTA + selected Ontario FSAs, with first-letter Canada-wide fallbacks). No Google API key is required.
+
+- **M9V** (e.g. `M9V 4H3`) resolves to **Etobicoke (Rexdale), Toronto & GTA** as an **urban** area with suggested demographic **Newcomers & Low-Income** — never “Seniors & Rural Families.”
+- When the postal FSA changes in the intake form, the UI suggests a matching demographic. Agent copy also aligns rural-flavored demographics away from urban FSAs.
+- The overview map embeds **OpenStreetMap** (Leaflet-compatible embed) and shows approximate km from the default Toronto mobile-unit base or the most recent scheduled hub.
+
+### Optional later: Google Geocoding / Maps
+
+If FSA table coverage is insufficient, you can add Google Geocoding + Maps as an upgrade:
+
+1. Create a Google Cloud project and enable **Geocoding API** / **Maps JavaScript API**.
+2. Put the key in Render (or `.env.local`) as something like `GOOGLE_MAPS_API_KEY` — **never commit real keys**.
+3. Call Geocoding server-side only; keep the static FSA table as the default zero-key path.
+
+Scoring math and `/api/dispatch` request/response shapes are unchanged.
+
 ## UI system
 
 See [`UI_SYSTEM.md`](./UI_SYSTEM.md) for palette, navbar, Share modal, and section switcher rules.
