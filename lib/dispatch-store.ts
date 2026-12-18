@@ -1,8 +1,12 @@
 import type { DispatchRecord } from '@/lib/dispatch-types';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
-/** Expanded demo seed (~10 districts) when Supabase is not configured. */
-export const memoryStore: DispatchRecord[] = [
+/**
+ * Demo seed when Supabase is not configured.
+ * Held on globalThis so API routes and RSC poster pages share one array
+ * (Next can load this module twice otherwise → local-* posters 404).
+ */
+const SEED_RECORDS: DispatchRecord[] = [
   {
     id: 'demo-1',
     created_at: new Date().toISOString(),
@@ -188,6 +192,17 @@ export const memoryStore: DispatchRecord[] = [
       'SAFETY OVERRIDE: Symptom matches emergency red-flag criteria. Mobile clinic bypassed; patient directed to 911/ER.',
   },
 ];
+
+const globalForStore = globalThis as typeof globalThis & {
+  __pulsedispatchMemoryStore?: DispatchRecord[];
+};
+
+if (!globalForStore.__pulsedispatchMemoryStore) {
+  globalForStore.__pulsedispatchMemoryStore = SEED_RECORDS.map((r) => ({ ...r }));
+}
+
+/** Mutable in-memory store (shared across route modules in the same Node process). */
+export const memoryStore: DispatchRecord[] = globalForStore.__pulsedispatchMemoryStore;
 
 export async function listDispatchRecords(): Promise<{
   records: DispatchRecord[];
