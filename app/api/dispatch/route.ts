@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { runMultiAgentPipeline } from '@/lib/agents';
 import { listDispatchRecords, memoryStore } from '@/lib/dispatch-store';
 import type { DispatchRecord } from '@/lib/dispatch-types';
+import { alignDemographicForRegion } from '@/lib/postal-geo';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 export async function GET() {
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const postalCode = String(body.postalCode || 'M5V 2T6').trim().slice(0, 12);
-    const demographic = String(body.demographic || 'Students & Young Adults').trim().slice(0, 80);
+    const demographicRaw = String(body.demographic || 'Students & Young Adults').trim().slice(0, 80);
     const timeWindow = String(body.timeWindow || 'After-Hours (6 PM – 11 PM)').trim().slice(0, 80);
     const needDescription = String(
       body.needDescription || 'Fever, sore throat, minor sprain'
@@ -23,9 +24,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Postal code and need description are required.' }, { status: 400 });
     }
 
+    // Scoring still uses the submitted demographic; stored/agent-facing label is region-aligned
+    // so urban FSAs (e.g. M9V Etobicoke) are never persisted as "Rural".
+    const demographic = alignDemographicForRegion(postalCode, demographicRaw);
+
     const trace = await runMultiAgentPipeline({
       postalCode,
-      demographic,
+      demographic: demographicRaw,
       timeWindow,
       needDescription,
     });

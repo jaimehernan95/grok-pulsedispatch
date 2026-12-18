@@ -25,7 +25,7 @@ export const memoryStore: DispatchRecord[] = [
     id: 'demo-2',
     created_at: new Date().toISOString(),
     postal_code: 'M5V 2T6',
-    region_name: 'Toronto & GTA, ON',
+    region_name: 'Downtown Toronto (Entertainment District), ON',
     demographic: 'Students & Young Adults',
     time_window: 'After-Hours (6 PM – 11 PM)',
     need_description: 'High fever, sore throat, earache (no walk-in clinics open)',
@@ -33,11 +33,29 @@ export const memoryStore: DispatchRecord[] = [
     scheduled_slot: 'Sat/Sun & Weeknights • 6:00 PM – 11:00 PM (M5V 2T6 Hub)',
     triage_status: 'TELEHEALTH_PLUS_MOBILE',
     coordinator_notes:
-      'Postal code M5V 2T6 (Toronto & GTA, ON) shows an estimated 5.4h ER wait time and a 72/100 clinic gap.',
+      'Postal code M5V 2T6 maps to Downtown Toronto (Entertainment District), ON (urban). Estimated 5.4h ER wait and 70/100 walk-in clinic gap.',
     orchestrator_plan:
       'Assign Mobile Unit #CA-M4 to M5V 2T6 during after-hours. Priority Score: 78/100.',
     reviser_verdict:
       'VERIFIED: Telehealth-first with mobile backup approved for after-hours student care.',
+  },
+  {
+    id: 'demo-2b',
+    created_at: new Date().toISOString(),
+    postal_code: 'M9V 4H3',
+    region_name: 'Etobicoke (Rexdale), Toronto & GTA, ON',
+    demographic: 'Newcomers & Low-Income',
+    time_window: 'After-Hours (6 PM – 11 PM)',
+    need_description: 'Fever, sore throat, prescription renewal (no walk-in open)',
+    priority_score: 82,
+    scheduled_slot: 'Sat/Sun & Weeknights • 6:00 PM – 11:00 PM (M9V 4H3 Hub)',
+    triage_status: 'MOBILE_CLINIC_DISPATCH',
+    coordinator_notes:
+      'Postal code M9V 4H3 maps to Etobicoke (Rexdale), Toronto & GTA, ON (urban). Estimated 5.6h ER wait and 76/100 walk-in clinic gap. Demographic "Newcomers & Low-Income" requesting after-hours care.',
+    orchestrator_plan:
+      'Assign Mobile Unit #CA-M4 to M9V 4H3 (Etobicoke / Rexdale) during after-hours. Priority Score: 82/100.',
+    reviser_verdict:
+      'VERIFIED: Schedule approved. Equity check passed for urban Etobicoke (Rexdale); non-urgent triage confirmed safe.',
   },
   {
     id: 'demo-3',

@@ -23,6 +23,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import PostalAreaMap from '@/components/PostalAreaMap';
 import type { DispatchRecord } from '@/lib/dispatch-types';
 import {
   generateOutreachPackets,
@@ -36,6 +37,12 @@ import {
   isUrgentRedirect,
   posterQrUrl,
 } from '@/lib/poster';
+import {
+  alignDemographicForRegion,
+  extractFsa,
+  lookupPostalGeo,
+  suggestDemographic,
+} from '@/lib/postal-geo';
 
 type Section = 'overview' | 'districts' | 'schedule' | 'ops';
 
@@ -66,6 +73,13 @@ const PRESETS = [
     demographic: 'Students & Young Adults',
     timeWindow: 'After-Hours (6 PM - 11 PM)',
     needDescription: 'High fever, sore throat, earache (no walk-in clinics open)',
+  },
+  {
+    label: 'Etobicoke - Urban Newcomers',
+    postalCode: 'M9V 4H3',
+    demographic: 'Newcomers & Low-Income',
+    timeWindow: 'After-Hours (6 PM - 11 PM)',
+    needDescription: 'Fever, sore throat, prescription renewal (no walk-in open)',
   },
   {
     label: 'USA - Rural TX Weekend',
@@ -199,6 +213,31 @@ export default function Home() {
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [records]);
 
+  /** Prior scheduled hub for distance — most recent non-ER dispatch, else default base. */
+  const priorHub = useMemo(() => {
+    const scheduled = records.find(
+      (r) =>
+        r.triage_status === 'MOBILE_CLINIC_DISPATCH' ||
+        r.triage_status === 'TELEHEALTH_PLUS_MOBILE'
+    );
+    if (!scheduled) return null;
+    const geo = lookupPostalGeo(scheduled.postal_code);
+    return {
+      name: `Prior hub ${scheduled.postal_code} (${geo.region})`,
+      lat: geo.lat,
+      lng: geo.lng,
+    };
+  }, [records]);
+
+  function applyPostalCode(next: string) {
+    const prevFsa = extractFsa(postalCode);
+    setPostalCode(next);
+    const nextFsa = extractFsa(next);
+    if (nextFsa && nextFsa !== prevFsa) {
+      setDemographic(suggestDemographic(next));
+    }
+  }
+
   function openPosterPreview(rec: DispatchRecord) {
     setPosterPreview(rec);
   }
@@ -287,13 +326,17 @@ export default function Home() {
     e.preventDefault();
     setLoading(true);
     setSection('overview');
+    const alignedDemographic = alignDemographicForRegion(postalCode, demographic);
+    if (alignedDemographic !== demographic) {
+      setDemographic(alignedDemographic);
+    }
     try {
       const res = await fetch('/api/dispatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           postalCode,
-          demographic,
+          demographic: alignedDemographic,
           timeWindow,
           needDescription,
         }),
@@ -499,12 +542,18 @@ export default function Home() {
                   <input
                     type="text"
                     value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                    placeholder="e.g. M5V 2T6"
+                    onChange={(e) => applyPostalCode(e.target.value)}
+                    placeholder="e.g. M5V 2T6 or M9V 4H3"
                     required
                     className="w-full rounded-lg border border-[var(--border)] bg-white px-3.5 py-2.5 text-sm uppercase text-[var(--text)] placeholder:text-slate-400 focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-teal-100"
                   />
+                  <p className="mt-1 text-[11px] text-[var(--muted)]">
+                    Changing FSA updates the suggested demographic (urban GTA is never labeled
+                    rural).
+                  </p>
                 </div>
+
+                <PostalAreaMap postalCode={postalCode} fromHub={priorHub} />
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
