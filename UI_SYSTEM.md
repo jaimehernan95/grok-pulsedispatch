@@ -1,0 +1,34 @@
+# PulseDispatch UI System
+
+Light healthcare console for mobile-clinic dispatch and ER offloading.
+
+## Palette
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| Canvas | `#F8FAFC` | Page background |
+| Card | `#FFFFFF` | Panels, forms, tables |
+| Border | `#E2E8F0` | Dividers and card edges |
+| Primary teal | `#0F766E` | Brand, primary CTAs, active nav |
+| Text | `#0F172A` | Headings and body |
+| Muted | `#64748B` | Supporting copy |
+| ER / urgent | `#DC2626` | Safety redirects, red-flag states |
+| Pending / high wait | `#D97706` | Pending triage, amber alerts |
+| Scheduled / covered | `#059669` | Confirmed mobile stops |
+
+## Layout chrome
+
+- Navbar height ≤ 64px.
+- Left: PulseDispatch brand.
+- Center: in-page section switcher — Overview / Districts / Schedule / Ops Log.
+- Right: Share + Add Request. No QR in the navbar.
+- Share opens a modal with a 240×240 QR for the **current origin**, Copy Link, and X / LinkedIn / Email.
+
+## Overview (judge demo path)
+
+Keep intake + three-agent trace on Overview. Section views must not hollow out the dispatch demo.
+
+## Status language
+
+- Demo store vs Supabase badge from `/api/dispatch` `source`.
+- KPI counts come from real dispatch records only (no invented diversion estimates).
