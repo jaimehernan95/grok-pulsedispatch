@@ -32,3 +32,11 @@ Keep intake + three-agent trace on Overview. Section views must not hollow out t
 
 - Demo store vs Supabase badge from `/api/dispatch` `source`.
 - KPI counts come from real dispatch records only (no invented diversion estimates).
+
+## Community posters / flyers (Prompt 2)
+
+- **Generate Poster** on district cards, stop cards, and schedule rows.
+- Print route: `/poster/[id]` (US Letter). App chrome hidden in print CSS.
+- Flyer fields come from the dispatch record only: postal/region, `scheduled_slot`, services/`need_description`, 911 safety line, QR to that poster URL, library/municipality footer.
+- `URGENT_ER_REDIRECT` → safety notice (call 911 / ER), never a clinic invitation.
+- Actions: Copy announcement, Copy share snippet, Print.

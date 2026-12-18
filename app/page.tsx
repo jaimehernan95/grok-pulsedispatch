@@ -9,16 +9,25 @@ import {
   ClipboardList,
   Copy,
   Cpu,
+  FileImage,
   Link2,
   Mail,
   MapPin,
   Plus,
+  Printer,
   Share2,
   ShieldCheck,
   Sparkles,
   Truck,
   X,
 } from 'lucide-react';
+import type { DispatchRecord } from '@/lib/dispatch-types';
+import {
+  buildAnnouncement,
+  buildShareSnippet,
+  isUrgentRedirect,
+  posterQrUrl,
+} from '@/lib/poster';
 
 type Section = 'overview' | 'districts' | 'schedule' | 'ops';
 
@@ -33,19 +42,6 @@ interface AgentTrace {
   orchestratorPlan: string;
   reviserVerdict: string;
   usedLiveLLM: boolean;
-}
-
-interface DispatchRecord {
-  id: string;
-  created_at: string;
-  postal_code: string;
-  region_name: string;
-  demographic: string;
-  time_window: string;
-  need_description: string;
-  priority_score: number;
-  scheduled_slot: string;
-  triage_status: string;
 }
 
 const PRESETS = [
@@ -117,6 +113,8 @@ export default function Home() {
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState('');
+  const [posterPreview, setPosterPreview] = useState<DispatchRecord | null>(null);
+  const [posterCopied, setPosterCopied] = useState<'announcement' | 'snippet' | null>(null);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -155,23 +153,57 @@ export default function Home() {
   const districts = useMemo(() => {
     const map = new Map<
       string,
-      { region: string; postalCodes: Set<string>; count: number; statuses: string[] }
+      {
+        region: string;
+        postalCodes: Set<string>;
+        count: number;
+        statuses: string[];
+        posterRecord: DispatchRecord;
+      }
     >();
     for (const rec of records) {
       const key = rec.region_name;
-      const existing = map.get(key) || {
-        region: key,
-        postalCodes: new Set<string>(),
-        count: 0,
-        statuses: [] as string[],
-      };
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          region: key,
+          postalCodes: new Set([rec.postal_code]),
+          count: 1,
+          statuses: [rec.triage_status],
+          posterRecord: rec,
+        });
+        continue;
+      }
       existing.postalCodes.add(rec.postal_code);
       existing.count += 1;
       existing.statuses.push(rec.triage_status);
+      if (rec.priority_score > existing.posterRecord.priority_score) {
+        existing.posterRecord = rec;
+      }
       map.set(key, existing);
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
   }, [records]);
+
+  function openPosterPreview(rec: DispatchRecord) {
+    setPosterPreview(rec);
+  }
+
+  async function copyPosterText(kind: 'announcement' | 'snippet') {
+    if (!posterPreview || !origin) return;
+    const posterUrl = `${origin}/poster/${posterPreview.id}`;
+    const text =
+      kind === 'announcement'
+        ? buildAnnouncement(posterPreview)
+        : buildShareSnippet(posterPreview, posterUrl);
+    try {
+      await navigator.clipboard?.writeText(text);
+      setPosterCopied(kind);
+      setTimeout(() => setPosterCopied(null), 1800);
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -558,6 +590,14 @@ export default function Home() {
                       </span>
                     ))}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openPosterPreview(d.posterRecord)}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--primary)] hover:border-[var(--primary)]"
+                  >
+                    <FileImage className="h-3.5 w-3.5" />
+                    Generate Poster
+                  </button>
                 </div>
               ))}
             </div>
@@ -578,7 +618,8 @@ export default function Home() {
                     <th className="pb-2 pr-3 font-medium">Region</th>
                     <th className="pb-2 pr-3 font-medium">Scheduled slot</th>
                     <th className="pb-2 pr-3 font-medium">Status</th>
-                    <th className="pb-2 font-medium">Priority</th>
+                    <th className="pb-2 pr-3 font-medium">Priority</th>
+                    <th className="pb-2 font-medium">Flyer</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -594,7 +635,17 @@ export default function Home() {
                           {statusLabel(rec.triage_status)}
                         </span>
                       </td>
-                      <td className="py-3 font-medium">{rec.priority_score}</td>
+                      <td className="py-3 pr-3 font-medium">{rec.priority_score}</td>
+                      <td className="py-3">
+                        <button
+                          type="button"
+                          onClick={() => openPosterPreview(rec)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-white px-2 py-1 text-[11px] font-semibold text-[var(--primary)] hover:border-[var(--primary)]"
+                        >
+                          <FileImage className="h-3 w-3" />
+                          Generate Poster
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -662,12 +713,136 @@ export default function Home() {
                   <p className="mt-2 line-clamp-2 text-xs text-[var(--muted)]">
                     {rec.need_description}
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => openPosterPreview(rec)}
+                    className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--primary)] hover:border-[var(--primary)]"
+                  >
+                    <FileImage className="h-3.5 w-3.5" />
+                    Generate Poster
+                  </button>
                 </div>
               ))}
             </div>
           </section>
         )}
       </main>
+
+      {posterPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="poster-preview-title"
+          onClick={() => setPosterPreview(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="poster-preview-title"
+                  className="text-lg font-semibold text-[var(--text)]"
+                >
+                  {isUrgentRedirect(posterPreview.triage_status)
+                    ? 'Safety notice preview'
+                    : 'Flyer preview'}
+                </h2>
+                <p className="mt-1 text-sm text-[var(--muted)]">
+                  Content from dispatch record only — opens print-ready `/poster/[id]`.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPosterPreview(null)}
+                className="rounded-lg p-1.5 text-[var(--muted)] hover:bg-[var(--canvas)]"
+                aria-label="Close poster preview"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div
+              className={`rounded-xl border p-4 ${
+                isUrgentRedirect(posterPreview.triage_status)
+                  ? 'border-red-200 bg-red-50'
+                  : 'border-[var(--border)] bg-[var(--canvas)]'
+              }`}
+            >
+              <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+                {posterPreview.postal_code} · {posterPreview.region_name}
+              </p>
+              <p
+                className={`mt-2 text-base font-semibold ${
+                  isUrgentRedirect(posterPreview.triage_status)
+                    ? 'text-[var(--status-er)]'
+                    : 'text-[var(--text)]'
+                }`}
+              >
+                {isUrgentRedirect(posterPreview.triage_status)
+                  ? 'Call 911 / nearest ER — not a clinic invite'
+                  : 'Mobile clinic stop'}
+              </p>
+              <p className="mt-2 text-sm text-[var(--primary)]">{posterPreview.scheduled_slot}</p>
+              <p className="mt-2 text-sm text-[var(--muted)]">{posterPreview.need_description}</p>
+              <p className="mt-3 text-xs text-[var(--status-er)]">
+                911 safety line: emergencies → call 911 / ER. Do not wait for outreach.
+              </p>
+            </div>
+
+            <div className="mt-4 flex flex-col items-center gap-2">
+              {origin ? (
+                <img
+                  src={posterQrUrl(`${origin}/poster/${posterPreview.id}`, 160)}
+                  alt="QR to poster URL"
+                  width={160}
+                  height={160}
+                  className="rounded-lg border border-[var(--border)] bg-white p-1"
+                />
+              ) : null}
+              <p className="break-all text-center text-[11px] text-[var(--muted)]">
+                {origin ? `${origin}/poster/${posterPreview.id}` : ''}
+              </p>
+            </div>
+
+            <div className="mt-5 grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => copyPosterText('announcement')}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                {posterCopied === 'announcement' ? (
+                  <CheckCircle2 className="h-4 w-4 text-[var(--status-ok)]" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+                {posterCopied === 'announcement' ? 'Copied' : 'Copy announcement'}
+              </button>
+              <button
+                type="button"
+                onClick={() => copyPosterText('snippet')}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-3 py-2.5 text-sm font-medium hover:bg-white"
+              >
+                {posterCopied === 'snippet' ? (
+                  <CheckCircle2 className="h-4 w-4 text-[var(--status-ok)]" />
+                ) : (
+                  <Share2 className="h-4 w-4" />
+                )}
+                {posterCopied === 'snippet' ? 'Copied' : 'Copy share snippet'}
+              </button>
+              <a
+                href={`/poster/${posterPreview.id}`}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-3 py-2.5 text-sm font-semibold text-white hover:bg-[var(--primary-hover)] sm:col-span-2"
+              >
+                <Printer className="h-4 w-4" />
+                Open print-ready poster
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {shareOpen && (
         <div
