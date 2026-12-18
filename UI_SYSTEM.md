@@ -40,3 +40,12 @@ Keep intake + three-agent trace on Overview. Section views must not hollow out t
 - Flyer fields come from the dispatch record only: postal/region, `scheduled_slot`, services/`need_description`, 911 safety line, QR to that poster URL, library/municipality footer.
 - `URGENT_ER_REDIRECT` → safety notice (call 911 / ER), never a clinic invitation.
 - Actions: Copy announcement, Copy share snippet, Print.
+
+## Outreach outbox (Prompt 3)
+
+- Lives under **Ops Log** on the same dashboard.
+- **Prepare community packets** builds packets from upcoming / verified stops (Supabase or Demo store).
+- Each eligible packet: announcement text, `/poster/[id]` link, hub list (library / municipal / community center).
+- `URGENT_ER_REDIRECT` rows are **blocked** with a safety flag — never clinic-invite packets.
+- Step log: reading schedule → generating → safety flags → ready for approval.
+- **Approve for distribution** updates draft status on screen only (human gate; no auto-send).

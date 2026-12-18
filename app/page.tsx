@@ -13,15 +13,23 @@ import {
   Link2,
   Mail,
   MapPin,
+  Package,
   Plus,
   Printer,
   Share2,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Truck,
   X,
 } from 'lucide-react';
 import type { DispatchRecord } from '@/lib/dispatch-types';
+import {
+  generateOutreachPackets,
+  OUTREACH_STEP_LABELS,
+  type OutreachPacket,
+  type OutreachPipelineStep,
+} from '@/lib/outreach';
 import {
   buildAnnouncement,
   buildShareSnippet,
@@ -115,6 +123,10 @@ export default function Home() {
   const [origin, setOrigin] = useState('');
   const [posterPreview, setPosterPreview] = useState<DispatchRecord | null>(null);
   const [posterCopied, setPosterCopied] = useState<'announcement' | 'snippet' | null>(null);
+  const [packets, setPackets] = useState<OutreachPacket[]>([]);
+  const [pipelineStep, setPipelineStep] = useState<OutreachPipelineStep>('idle');
+  const [preparingPackets, setPreparingPackets] = useState(false);
+  const [packetCopiedId, setPacketCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     setOrigin(window.location.origin);
@@ -144,11 +156,13 @@ export default function Home() {
     const safetyRedirects = records.filter(
       (r) => r.triage_status === 'URGENT_ER_REDIRECT'
     ).length;
-    const pending = records.filter(
+    const pendingTriage = records.filter(
       (r) => r.triage_status === 'TELEHEALTH_PLUS_MOBILE'
     ).length;
-    return { scheduled, safetyRedirects, pending };
-  }, [records]);
+    const packetsAwaiting = packets.filter((p) => p.draftStatus === 'ready').length;
+    const awaitingApproval = pendingTriage + packetsAwaiting;
+    return { scheduled, safetyRedirects, awaitingApproval, packetsAwaiting };
+  }, [records, packets]);
 
   const districts = useMemo(() => {
     const map = new Map<
@@ -187,6 +201,70 @@ export default function Home() {
 
   function openPosterPreview(rec: DispatchRecord) {
     setPosterPreview(rec);
+  }
+
+  async function sleep(ms: number) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function prepareCommunityPackets() {
+    if (preparingPackets || records.length === 0) return;
+    setPreparingPackets(true);
+    setSection('ops');
+    setPipelineStep('reading_schedule');
+    await sleep(350);
+    setPipelineStep('generating');
+    await sleep(400);
+
+    let nextPackets: OutreachPacket[] = [];
+    try {
+      const res = await fetch('/api/outreach/generate', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.packets)) {
+        nextPackets = data.packets as OutreachPacket[];
+      } else {
+        nextPackets = generateOutreachPackets(records).packets;
+      }
+    } catch {
+      nextPackets = generateOutreachPackets(records).packets;
+    }
+
+    // Preserve on-screen approvals across regenerate
+    setPackets((prev) => {
+      const approvedIds = new Set(
+        prev.filter((p) => p.draftStatus === 'approved').map((p) => p.recordId)
+      );
+      return nextPackets.map((p) =>
+        approvedIds.has(p.recordId) && p.draftStatus !== 'blocked'
+          ? { ...p, draftStatus: 'approved' as const }
+          : p
+      );
+    });
+
+    setPipelineStep('safety_flags');
+    await sleep(350);
+    setPipelineStep('ready_for_approval');
+    setPreparingPackets(false);
+  }
+
+  function approvePacket(packetId: string) {
+    setPackets((prev) =>
+      prev.map((p) =>
+        p.id === packetId && p.draftStatus === 'ready'
+          ? { ...p, draftStatus: 'approved' }
+          : p
+      )
+    );
+  }
+
+  async function copyPacketAnnouncement(packet: OutreachPacket) {
+    try {
+      await navigator.clipboard?.writeText(packet.announcement);
+      setPacketCopiedId(packet.id);
+      setTimeout(() => setPacketCopiedId(null), 1800);
+    } catch {
+      // ignore
+    }
   }
 
   async function copyPosterText(kind: 'announcement' | 'snippet') {
@@ -358,9 +436,16 @@ export default function Home() {
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-white p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
-              Pending triage
+              Awaiting approval
             </p>
-            <p className="mt-1 text-2xl font-semibold text-[var(--status-pending)]">{kpis.pending}</p>
+            <p className="mt-1 text-2xl font-semibold text-[var(--status-pending)]">
+              {kpis.awaitingApproval}
+            </p>
+            {kpis.packetsAwaiting > 0 ? (
+              <p className="mt-1 text-[11px] text-[var(--muted)]">
+                {kpis.packetsAwaiting} packet{kpis.packetsAwaiting === 1 ? '' : 's'} ready
+              </p>
+            ) : null}
           </div>
           <div className="rounded-xl border border-[var(--border)] bg-white p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
@@ -655,38 +740,212 @@ export default function Home() {
         )}
 
         {section === 'ops' && (
-          <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2">
-              <ClipboardList className="h-4 w-4 text-[var(--primary)]" />
-              <h2 className="text-base font-semibold">Ops log</h2>
-            </div>
-            <p className="mb-5 text-sm text-[var(--muted)]">
-              Dispatch activity trail. Community outreach packets will land here in a later prompt —
-              approval workflow is intentionally out of scope for this build.
-            </p>
-            <ul className="space-y-3">
-              {records.map((rec) => (
-                <li
-                  key={rec.id}
-                  className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <p className="text-sm font-medium text-[var(--text)]">
-                      {rec.postal_code} · {rec.region_name}
-                    </p>
-                    <p className="line-clamp-1 text-xs text-[var(--muted)]">
-                      {rec.need_description}
-                    </p>
+          <div className="space-y-6">
+            <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="mb-1 flex items-center gap-2">
+                    <Package className="h-4 w-4 text-[var(--primary)]" />
+                    <h2 className="text-base font-semibold">Outreach outbox</h2>
                   </div>
-                  <span
-                    className={`mt-1 w-fit rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:mt-0 ${statusTone(rec.triage_status)}`}
+                  <p className="max-w-xl text-sm text-[var(--muted)]">
+                    Prepare community packets from upcoming / verified stops. Approval only updates
+                    draft status on this screen — human gate before any distribution.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={prepareCommunityPackets}
+                  disabled={preparingPackets || records.length === 0}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--primary)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {preparingPackets ? 'Preparing…' : 'Prepare community packets'}
+                </button>
+              </div>
+
+              <ol className="mb-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {(
+                  [
+                    'reading_schedule',
+                    'generating',
+                    'safety_flags',
+                    'ready_for_approval',
+                  ] as OutreachPipelineStep[]
+                ).map((step, index, all) => {
+                  const currentIndex = all.indexOf(pipelineStep);
+                  const active = pipelineStep === step;
+                  const done = currentIndex > index;
+                  return (
+                    <li
+                      key={step}
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                        active
+                          ? 'border-[var(--primary)] bg-teal-50 text-[var(--primary)]'
+                          : done
+                            ? 'border-emerald-200 bg-emerald-50 text-[var(--status-ok)]'
+                            : 'border-[var(--border)] bg-[var(--canvas)] text-[var(--muted)]'
+                      }`}
+                    >
+                      {OUTREACH_STEP_LABELS[step]}
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {packets.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--canvas)] px-4 py-8 text-center">
+                  <ClipboardList className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                  <p className="text-sm font-medium text-[var(--text)]">No packets yet</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    Run Prepare community packets to build announcement + hub lists from the current
+                    schedule ({dbSource === 'supabase' ? 'Supabase' : 'Demo store'}).
+                  </p>
+                </div>
+              ) : (
+                <ul className="space-y-4">
+                  {packets.map((packet) => {
+                    const blocked = packet.draftStatus === 'blocked';
+                    const approved = packet.draftStatus === 'approved';
+                    return (
+                      <li
+                        key={packet.id}
+                        className={`rounded-xl border p-4 ${
+                          blocked
+                            ? 'border-red-200 bg-red-50'
+                            : approved
+                              ? 'border-emerald-200 bg-emerald-50'
+                              : 'border-[var(--border)] bg-[var(--canvas)]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--text)]">
+                              {packet.postalCode} · {packet.regionName}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[var(--primary)]">
+                              {packet.scheduledSlot}
+                            </p>
+                            <a
+                              href={packet.posterPath}
+                              className="mt-1 inline-flex text-xs font-medium text-[var(--primary)] underline-offset-2 hover:underline"
+                            >
+                              Poster link: {packet.posterPath}
+                            </a>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                              blocked
+                                ? 'bg-white text-[var(--status-er)] ring-1 ring-red-200'
+                                : approved
+                                  ? 'bg-white text-[var(--status-ok)] ring-1 ring-emerald-200'
+                                  : 'bg-white text-[var(--status-pending)] ring-1 ring-amber-200'
+                            }`}
+                          >
+                            {blocked
+                              ? 'Blocked — safety flag'
+                              : approved
+                                ? 'Approved for distribution'
+                                : 'Ready for approval'}
+                          </span>
+                        </div>
+
+                        {blocked && packet.safetyFlag ? (
+                          <div className="mt-3 flex gap-2 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs text-[var(--status-er)]">
+                            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                            <p>{packet.safetyFlag}</p>
+                          </div>
+                        ) : null}
+
+                        {!blocked ? (
+                          <>
+                            <div className="mt-3">
+                              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
+                                Announcement
+                              </p>
+                              <pre className="whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-xs leading-relaxed text-[var(--text)]">
+                                {packet.announcement}
+                              </pre>
+                            </div>
+                            <div className="mt-3">
+                              <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">
+                                Hub list
+                              </p>
+                              <ul className="space-y-1 text-xs text-[var(--text)]">
+                                {packet.hubs.map((hub) => (
+                                  <li key={hub} className="flex items-center gap-1.5">
+                                    <MapPin className="h-3 w-3 text-[var(--primary)]" />
+                                    {hub}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                            <div className="mt-4 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => copyPacketAnnouncement(packet)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-xs font-semibold text-[var(--text)] hover:border-[var(--primary)]"
+                              >
+                                {packetCopiedId === packet.id ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-ok)]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                {packetCopiedId === packet.id ? 'Copied' : 'Copy announcement'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => approvePacket(packet.id)}
+                                disabled={approved}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-semibold text-white hover:bg-[var(--primary-hover)] disabled:opacity-60"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                {approved ? 'Approved' : 'Approve for distribution'}
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <p className="mt-3 text-xs text-[var(--muted)]">
+                            Use Generate Poster on this stop for a 911 / ER safety notice — never a
+                            clinic invite flyer.
+                          </p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-[var(--border)] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex items-center gap-2">
+                <ClipboardList className="h-4 w-4 text-[var(--primary)]" />
+                <h2 className="text-base font-semibold">Dispatch activity trail</h2>
+              </div>
+              <ul className="space-y-3">
+                {records.map((rec) => (
+                  <li
+                    key={rec.id}
+                    className="flex flex-col gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    {statusLabel(rec.triage_status)} · {rec.priority_score}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
+                    <div>
+                      <p className="text-sm font-medium text-[var(--text)]">
+                        {rec.postal_code} · {rec.region_name}
+                      </p>
+                      <p className="line-clamp-1 text-xs text-[var(--muted)]">
+                        {rec.need_description}
+                      </p>
+                    </div>
+                    <span
+                      className={`mt-1 w-fit rounded-full px-2.5 py-0.5 text-[11px] font-medium sm:mt-0 ${statusTone(rec.triage_status)}`}
+                    >
+                      {statusLabel(rec.triage_status)} · {rec.priority_score}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
         )}
 
         {section === 'overview' && (
