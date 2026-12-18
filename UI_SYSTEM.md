@@ -20,7 +20,8 @@ Light healthcare console for mobile-clinic dispatch and ER offloading.
 
 - Navbar height ≤ 64px.
 - Left: PulseDispatch brand.
-- Center: in-page section switcher — Overview / Districts / Schedule / Ops Log.
+- Center (md+): in-page section switcher — Overview / Districts / Schedule / Ops Log.
+- Mobile (&lt; md): bottom segment control with ≥44px tap targets; selected segment uses primary teal; switching scrolls the active panel into view.
 - Right: Share + Add Request. No QR in the navbar.
 - Share opens a modal with a 240×240 QR for the **current origin**, Copy Link, and X / LinkedIn / Email.
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -141,10 +141,23 @@ export default function Home() {
   const [pipelineStep, setPipelineStep] = useState<OutreachPipelineStep>('idle');
   const [preparingPackets, setPreparingPackets] = useState(false);
   const [packetCopiedId, setPacketCopiedId] = useState<string | null>(null);
+  const viewPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setOrigin(window.location.origin);
   }, []);
+
+  function selectSection(next: Section, opts?: { scroll?: boolean }) {
+    setSection(next);
+    if (opts?.scroll === false) return;
+    // Scroll after React commits the swapped panel (avoid mount-time scroll / Strict Mode double-effect).
+    window.setTimeout(() => {
+      (viewPanelRef.current ?? document.getElementById('view-panel'))?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 0);
+  }
 
   async function fetchRecords() {
     try {
@@ -249,7 +262,7 @@ export default function Home() {
   async function prepareCommunityPackets() {
     if (preparingPackets || records.length === 0) return;
     setPreparingPackets(true);
-    setSection('ops');
+    selectSection('ops');
     setPipelineStep('reading_schedule');
     await sleep(350);
     setPipelineStep('generating');
@@ -325,7 +338,7 @@ export default function Home() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
-    setSection('overview');
+    selectSection('overview');
     const alignedDemographic = alignDemographicForRegion(postalCode, demographic);
     if (alignedDemographic !== demographic) {
       setDemographic(alignedDemographic);
@@ -350,7 +363,7 @@ export default function Home() {
   }
 
   function focusIntake() {
-    setSection('overview');
+    selectSection('overview', { scroll: false });
     requestAnimationFrame(() => {
       document.getElementById('intake-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -393,12 +406,16 @@ export default function Home() {
             </div>
           </div>
 
-          <nav className="mx-auto hidden items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-1 md:flex">
+          <nav
+            className="mx-auto hidden items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-1 md:flex"
+            aria-label="Dashboard views"
+          >
             {SECTIONS.map((s) => (
               <button
                 key={s.id}
                 type="button"
-                onClick={() => setSection(s.id)}
+                onClick={() => selectSection(s.id)}
+                aria-current={section === s.id ? 'page' : undefined}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
                   section === s.id
                     ? 'bg-white text-[var(--primary)] shadow-sm ring-1 ring-[var(--border)]'
@@ -429,28 +446,9 @@ export default function Home() {
             </button>
           </div>
         </div>
-
-        <div className="border-t border-[var(--border)] px-4 py-2 md:hidden">
-          <div className="flex gap-1 overflow-x-auto">
-            {SECTIONS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSection(s.id)}
-                className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${
-                  section === s.id
-                    ? 'bg-[var(--primary)] text-white'
-                    : 'bg-[var(--canvas)] text-[var(--muted)]'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-28 sm:px-6 sm:py-8 md:pb-8">
         <div className="mb-6">
           <h1 className="font-[family-name:var(--font-fraunces)] text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
             Mobile clinic dispatch for communities that wait too long
@@ -500,6 +498,7 @@ export default function Home() {
           </div>
         </section>
 
+        <div id="view-panel" ref={viewPanelRef} className="scroll-mt-20">
         {section === 'overview' && (
           <div className="grid gap-6 lg:grid-cols-12">
             <section
@@ -1034,7 +1033,40 @@ export default function Home() {
             </div>
           </section>
         )}
+        </div>
       </main>
+
+      <nav
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border)] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        aria-label="Dashboard views"
+      >
+        <div className="mx-auto grid max-w-6xl grid-cols-4">
+          {SECTIONS.map((s) => {
+            const active = section === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => selectSection(s.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex min-h-12 flex-col items-center justify-center gap-0.5 px-1 py-2 text-center text-[11px] font-semibold leading-tight transition sm:text-xs ${
+                  active
+                    ? 'bg-teal-50 text-[var(--primary)]'
+                    : 'text-[var(--muted)] active:bg-[var(--canvas)]'
+                }`}
+              >
+                <span
+                  className={`h-1 w-8 rounded-full ${
+                    active ? 'bg-[var(--primary)]' : 'bg-transparent'
+                  }`}
+                  aria-hidden
+                />
+                {s.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {posterPreview && (
         <div
